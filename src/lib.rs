@@ -1,6 +1,7 @@
 use crate::map::CountryStatMap;
 use crate::pool::Pool;
 use crate::tenths::Tenths;
+use memchr::memchr;
 use memmap2::{Mmap, MmapOptions};
 use std::fs::File;
 use std::io::{self, Write};
@@ -34,6 +35,35 @@ fn get_chunks(mmap: &Mmap, chunk_sz: usize) -> Vec<(usize, usize)> {
     chunks
 }
 
+fn parse_line(map: &mut CountryStatMap, data: &[u8], offset: &mut usize) {
+    // Parse country
+    let sep = memchr(b';', &data[*offset + 1..]).unwrap();
+    let country = unsafe { str::from_utf8_unchecked(&data[*offset..*offset + 1 + sep]) };
+    *offset += 1 + sep + 1;
+
+    // Parse temperature
+    let mut temp = 0 as i64;
+    let mut sign = 1 as i64;
+    while data[*offset] != b'\n' {
+        if data[*offset] == b'.' {
+            *offset += 1;
+            continue;
+        }
+
+        if data[*offset] == b'-' {
+            sign = -1;
+        } else {
+            let digit = data[*offset] - b'0';
+            temp = temp * 10 + digit as i64;
+        }
+        *offset += 1;
+    }
+    *offset += 1;
+    temp *= sign;
+
+    map.record(country, Tenths(temp));
+}
+
 pub fn run(input_file_path: &str, output_file_path: &str) {
     let instant = Instant::now();
 
@@ -60,16 +90,7 @@ pub fn run(input_file_path: &str, output_file_path: &str) {
 
             let mut offset = 0;
             while data[offset..].len() > 0 {
-                let separator = data[offset..].iter().position(|&ch| ch == b';').unwrap();
-                let country =
-                    unsafe { str::from_utf8_unchecked(&data[offset..offset + separator]) };
-                offset += separator + 1;
-
-                let cr = data[offset..].iter().position(|&ch| ch == b'\n').unwrap();
-                let temp_str = unsafe { str::from_utf8_unchecked(&data[offset..offset + cr]) };
-                let temp = Tenths::from_str(temp_str);
-                map.record(country, temp);
-                offset += cr + 1;
+                parse_line(&mut map, data, &mut offset);
             }
 
             ttx.send(map).unwrap();
