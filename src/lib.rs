@@ -83,18 +83,16 @@ pub fn run(input_file_path: &str, output_file_path: &str) {
     for chunk in chunks {
         let ttx = tx.clone();
         let thread_mmap_arc = mmap_arc.clone();
-        tp.add_job(Box::new(move || {
-            let mut map = CountryStatMap::new();
-            let (start, end) = chunk;
-            let data = &thread_mmap_arc[start..=end];
+        let mut map = CountryStatMap::new();
+        let (start, end) = chunk;
+        let data = &thread_mmap_arc[start..=end];
 
-            let mut offset = 0;
-            while data[offset..].len() > 0 {
-                parse_line(&mut map, data, &mut offset);
-            }
+        let mut offset = 0;
+        while data[offset..].len() > 0 {
+            parse_line(&mut map, data, &mut offset);
+        }
 
-            ttx.send(map).unwrap();
-        }));
+        ttx.send(map).unwrap();
     }
     drop(tx);
 
