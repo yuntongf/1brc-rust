@@ -7,12 +7,13 @@ use std::io::{self, Write};
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::mpsc;
+use std::time::Instant;
 
 mod map;
 mod pool;
 mod tenths;
 
-const DEFAULT_CHUNK_SIZE: usize = 1usize << 10;
+const DEFAULT_CHUNK_SIZE: usize = 1usize << 18;
 
 fn get_chunks(mmap: &Mmap, chunk_sz: usize) -> Vec<(usize, usize)> {
     let mut chunks = Vec::with_capacity(mmap.len() / chunk_sz);
@@ -34,6 +35,8 @@ fn get_chunks(mmap: &Mmap, chunk_sz: usize) -> Vec<(usize, usize)> {
 }
 
 pub fn run(input_file_path: &str, output_file_path: &str) {
+    let instant = Instant::now();
+
     let path = Path::new(input_file_path);
     let file = File::open(path).unwrap();
     let mmap = unsafe { MmapOptions::new().map(&file) }.unwrap();
@@ -43,26 +46,30 @@ pub fn run(input_file_path: &str, output_file_path: &str) {
     let (tx, rx) = mpsc::channel();
 
     let cpus = std::thread::available_parallelism().unwrap().get();
-    let mut tp = Pool::new(cpus);
+    let tp = Pool::new(cpus);
+
+    println!("Elapsed before pool: {:.2?}", instant.elapsed());
 
     for chunk in chunks {
         let ttx = tx.clone();
         let thread_mmap_arc = mmap_arc.clone();
         tp.add_job(Box::new(move || {
             let mut map = CountryStatMap::new();
-
             let (start, end) = chunk;
             let data = &thread_mmap_arc[start..=end];
 
-            for line in data.split(|&ch| ch == b'\n') {
-                if line.len() == 0 {
-                    continue;
-                }
-                let seperator = line.iter().position(|&ch| ch == b';').unwrap();
-                let country = str::from_utf8(&line[..seperator]).unwrap();
-                let temp_str = str::from_utf8(&line[(seperator + 1)..line.len()]).unwrap();
+            let mut offset = 0;
+            while data[offset..].len() > 0 {
+                let separator = data[offset..].iter().position(|&ch| ch == b';').unwrap();
+                let country =
+                    unsafe { str::from_utf8_unchecked(&data[offset..offset + separator]) };
+                offset += separator + 1;
+
+                let cr = data[offset..].iter().position(|&ch| ch == b'\n').unwrap();
+                let temp_str = unsafe { str::from_utf8_unchecked(&data[offset..offset + cr]) };
                 let temp = Tenths::from_str(temp_str);
-                map.record(&country, temp);
+                map.record(country, temp);
+                offset += cr + 1;
             }
 
             ttx.send(map).unwrap();
@@ -70,10 +77,20 @@ pub fn run(input_file_path: &str, output_file_path: &str) {
     }
     drop(tx);
 
+    let partials: Vec<CountryStatMap> = rx.iter().collect();
+    println!(
+        "Elapsed after parse (workers done): {:.2?}",
+        instant.elapsed()
+    );
+
     let mut agg_map = CountryStatMap::new();
-    for map in rx.iter() {
-        agg_map |= map;
+    for m in partials {
+        agg_map |= m;
     }
+    println!("Elapsed after merge: {:.2?}", instant.elapsed());
+
+    let mut entries: Vec<_> = agg_map.map.iter().collect();
+    entries.sort_by_key(|(k, _)| *k);
 
     let out_file = File::options()
         .write(true)
@@ -83,6 +100,14 @@ pub fn run(input_file_path: &str, output_file_path: &str) {
         .unwrap();
     let mut writer = io::BufWriter::new(out_file);
 
-    write!(writer, "{}", agg_map).unwrap();
+    write!(writer, "{{").unwrap();
+    for (i, (country, stats)) in entries.iter().enumerate() {
+        if i > 0 {
+            write!(writer, ", ").unwrap();
+        }
+        write!(writer, "{}={}", country, stats).unwrap();
+    }
+    write!(writer, "}}").unwrap();
+
     writer.flush().unwrap();
 }

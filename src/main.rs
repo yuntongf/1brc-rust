@@ -13,5 +13,5 @@ fn main() {
     let start = Instant::now();
     run(input_path, OUTPUT_FILE_PATH);
     let elapsed = start.elapsed();
-    println!("Elapsed: {:.2?}", elapsed);
+    println!("Total Elapsed: {:.2?}", elapsed);
 }

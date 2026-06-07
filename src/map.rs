@@ -1,10 +1,10 @@
-use std::collections::btree_map::{BTreeMap, Entry};
+use std::collections::hash_map::{Entry, HashMap};
 use std::ops::BitOrAssign;
 use std::{cmp, fmt};
 
 use crate::tenths::Tenths;
 
-struct CountryStats {
+pub struct CountryStats {
     min: Tenths,
     max: Tenths,
     sum: Tenths,
@@ -29,13 +29,13 @@ impl BitOrAssign for CountryStats {
 }
 
 pub struct CountryStatMap {
-    map: BTreeMap<String, CountryStats>,
+    pub map: HashMap<String, CountryStats>,
 }
 
 impl CountryStatMap {
     pub fn new() -> Self {
         CountryStatMap {
-            map: BTreeMap::new(),
+            map: HashMap::new(),
         }
     }
 
@@ -67,18 +67,5 @@ impl BitOrAssign for CountryStatMap {
                 }
             }
         }
-    }
-}
-
-impl fmt::Display for CountryStatMap {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{{").unwrap();
-        for (i, (country, stats)) in self.map.iter().enumerate() {
-            if i > 0 {
-                write!(f, ", ").unwrap();
-            }
-            write!(f, "{}={}", country, stats).unwrap();
-        }
-        write!(f, "}}")
     }
 }
