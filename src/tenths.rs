@@ -10,13 +10,12 @@ impl AddAssign for Tenths {
 }
 
 impl Tenths {
-    pub fn from_string(num_str: &str) -> Self {
+    pub fn from_str(num_str: &str) -> Self {
         let dot = num_str.find('.').unwrap();
-        let before_dot = &num_str[..dot];
-        let after_dot = &num_str[(dot + 1)..];
-        let num_str = String::from(before_dot) + after_dot;
-        let num = i64::from_str_radix(&num_str, 10).unwrap();
-        Self(num)
+        let whole: i64 = num_str[..dot].parse().unwrap();
+        let fraction = (num_str.as_bytes()[dot + 1] - b'0') as i64;
+        let sign = if num_str.starts_with('-') { -1 } else { 1 };
+        Self(whole * 10 + sign * fraction)
     }
 }
 

@@ -1,4 +1,5 @@
-use std::collections::BTreeMap;
+use std::collections::btree_map::{BTreeMap, Entry};
+use std::ops::BitOrAssign;
 use std::{cmp, fmt};
 
 use crate::tenths::Tenths;
@@ -15,6 +16,15 @@ impl fmt::Display for CountryStats {
         // round(a/b) = floor(a/b + 1/2) = floor( (2a + b) / (2b) )
         let avg = (2 * self.sum.0 + self.count).div_euclid(2 * self.count);
         write!(f, "{}/{}/{}", self.min, Tenths(avg), self.max)
+    }
+}
+
+impl BitOrAssign for CountryStats {
+    fn bitor_assign(&mut self, rhs: Self) {
+        self.max = cmp::max(self.max, rhs.max);
+        self.min = cmp::min(self.min, rhs.min);
+        self.sum += rhs.sum;
+        self.count += rhs.count;
     }
 }
 
@@ -43,6 +53,19 @@ impl CountryStatMap {
                 count: 1,
             };
             self.map.insert(String::from(country), stats);
+        }
+    }
+}
+
+impl BitOrAssign for CountryStatMap {
+    fn bitor_assign(&mut self, rhs: Self) {
+        for (country, stats) in rhs.map {
+            match self.map.entry(country) {
+                Entry::Occupied(mut e) => *e.get_mut() |= stats,
+                Entry::Vacant(e) => {
+                    e.insert(stats);
+                }
+            }
         }
     }
 }
