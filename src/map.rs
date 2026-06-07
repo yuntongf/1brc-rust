@@ -1,9 +1,10 @@
-use std::collections::hash_map::{Entry, HashMap};
+use rustc_hash::FxHashMap;
 use std::ops::BitOrAssign;
 use std::{cmp, fmt};
 
 use crate::tenths::Tenths;
 
+#[derive(Copy, Clone)]
 pub struct CountryStats {
     min: Tenths,
     max: Tenths,
@@ -29,13 +30,13 @@ impl BitOrAssign for CountryStats {
 }
 
 pub struct CountryStatMap {
-    pub map: HashMap<String, CountryStats>,
+    pub map: FxHashMap<String, CountryStats>,
 }
 
 impl CountryStatMap {
     pub fn new() -> Self {
         CountryStatMap {
-            map: HashMap::new(),
+            map: FxHashMap::default(),
         }
     }
 
@@ -60,11 +61,10 @@ impl CountryStatMap {
 impl BitOrAssign for CountryStatMap {
     fn bitor_assign(&mut self, rhs: Self) {
         for (country, stats) in rhs.map {
-            match self.map.entry(country) {
-                Entry::Occupied(mut e) => *e.get_mut() |= stats,
-                Entry::Vacant(e) => {
-                    e.insert(stats);
-                }
+            if let Some(curr_stats) = self.map.get_mut(&country) {
+                *curr_stats |= stats;
+            } else {
+                self.map.insert(country, stats);
             }
         }
     }
