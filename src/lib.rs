@@ -14,7 +14,7 @@ mod map;
 mod pool;
 mod tenths;
 
-const DEFAULT_CHUNK_SIZE: usize = 1usize << 18;
+const DEFAULT_CHUNK_SIZE: usize = 1usize << 25;
 
 fn get_chunks(mmap: &Mmap, chunk_sz: usize) -> Vec<(usize, usize)> {
     let mut chunks = Vec::with_capacity(mmap.len() / chunk_sz);
@@ -23,7 +23,7 @@ fn get_chunks(mmap: &Mmap, chunk_sz: usize) -> Vec<(usize, usize)> {
     let remainder = iter.remainder();
     for (i, chunk) in iter.enumerate() {
         if i > 0 {
-            let cr = chunk.iter().position(|&ch| ch == b'\n').unwrap();
+            let cr = memchr(b'\n', chunk).unwrap();
             let end = i * chunk_sz + cr;
             chunks.push((start, end));
             start = end + 1;
@@ -38,7 +38,7 @@ fn get_chunks(mmap: &Mmap, chunk_sz: usize) -> Vec<(usize, usize)> {
 fn parse_line(map: &mut CountryStatMap, data: &[u8], offset: &mut usize) {
     // Parse country
     let sep = memchr(b';', &data[*offset + 1..]).unwrap();
-    let country = unsafe { str::from_utf8_unchecked(&data[*offset..*offset + 1 + sep]) };
+    let country = &data[*offset..*offset + 1 + sep];
     *offset += 1 + sep + 1;
 
     // Parse temperature
@@ -59,7 +59,8 @@ fn parse_line(map: &mut CountryStatMap, data: &[u8], offset: &mut usize) {
         *offset += 1;
     }
     *offset += 1;
-    temp *= sign;
+
+    temp = if sign < 0 { -temp } else { temp };
 
     map.record(country, Tenths(temp));
 }
@@ -75,38 +76,34 @@ pub fn run(input_file_path: &str, output_file_path: &str) {
     let mmap_arc = Arc::new(mmap);
     let (tx, rx) = mpsc::channel();
 
-    let cpus = std::thread::available_parallelism().unwrap().get();
-    let tp = Pool::new(cpus);
-
     println!("Elapsed before pool: {:.2?}", instant.elapsed());
 
+    let mut jobs: Vec<Box<dyn Fn() + Send>> = Vec::new();
     for chunk in chunks {
         let ttx = tx.clone();
         let thread_mmap_arc = mmap_arc.clone();
-        let mut map = CountryStatMap::new();
-        let (start, end) = chunk;
-        let data = &thread_mmap_arc[start..=end];
+        let job = move || {
+            let mut map = CountryStatMap::new();
+            let (start, end) = chunk;
+            let data = &thread_mmap_arc[start..=end];
 
-        let mut offset = 0;
-        while data[offset..].len() > 0 {
-            parse_line(&mut map, data, &mut offset);
-        }
-
-        ttx.send(map).unwrap();
+            let mut offset = 0;
+            while data[offset..].len() > 0 {
+                parse_line(&mut map, data, &mut offset);
+            }
+            ttx.send(map).unwrap();
+        };
+        jobs.push(Box::new(job));
     }
+    let cpus = std::thread::available_parallelism().unwrap().get();
+    let _tp = Pool::start(cpus, jobs);
     drop(tx);
 
-    let partials: Vec<CountryStatMap> = rx.iter().collect();
-    println!(
-        "Elapsed after parse (workers done): {:.2?}",
-        instant.elapsed()
-    );
-
     let mut agg_map = CountryStatMap::new();
-    for m in partials {
+    for m in rx.iter() {
         agg_map |= m;
     }
-    println!("Elapsed after merge: {:.2?}", instant.elapsed());
+    println!("Elapsed after map and reduce: {:.2?}", instant.elapsed());
 
     let mut entries: Vec<_> = agg_map.map.iter().collect();
     entries.sort_by_key(|(k, _)| *k);
@@ -124,7 +121,8 @@ pub fn run(input_file_path: &str, output_file_path: &str) {
         if i > 0 {
             write!(writer, ", ").unwrap();
         }
-        write!(writer, "{}={}", country, stats).unwrap();
+        let country_str = unsafe { str::from_utf8_unchecked(*country) };
+        write!(writer, "{}={}", country_str, stats).unwrap();
     }
     write!(writer, "}}").unwrap();
 

@@ -30,7 +30,7 @@ impl BitOrAssign for CountryStats {
 }
 
 pub struct CountryStatMap {
-    pub map: FxHashMap<String, CountryStats>,
+    pub map: FxHashMap<Box<[u8]>, CountryStats>,
 }
 
 impl CountryStatMap {
@@ -40,7 +40,7 @@ impl CountryStatMap {
         }
     }
 
-    pub fn record(&mut self, country: &str, temp: Tenths) {
+    pub fn record(&mut self, country: &[u8], temp: Tenths) {
         if let Some(stats) = self.map.get_mut(country) {
             stats.min = cmp::min(stats.min, temp);
             stats.max = cmp::max(stats.max, temp);
@@ -53,7 +53,7 @@ impl CountryStatMap {
                 sum: temp,
                 count: 1,
             };
-            self.map.insert(String::from(country), stats);
+            self.map.insert(country.into(), stats);
         }
     }
 }
