@@ -15,7 +15,8 @@ mod map;
 mod pool;
 mod tenths;
 
-const DEFAULT_CHUNK_SIZE: usize = 1usize << 25;
+const MAX_CHUNK_SIZE: usize = 1usize << 25;
+const MIN_CHUNK_SIZE: usize = 1usize << 20;
 
 fn get_chunks(mmap: &Mmap, chunk_sz: usize) -> Vec<(usize, usize)> {
     let mut chunks = Vec::with_capacity(mmap.len() / chunk_sz);
@@ -36,7 +37,7 @@ fn get_chunks(mmap: &Mmap, chunk_sz: usize) -> Vec<(usize, usize)> {
     chunks
 }
 
-#[inline(never)]
+// #[inline(never)]
 fn parse_line<'a>(data: &'a [u8], offset: &mut usize) -> (&'a [u8], Tenths) {
     let ptr = data.as_ptr();
     let mut pos = *offset;
@@ -79,13 +80,15 @@ pub fn run(input_file_path: &str, output_file_path: &str) {
     let file = File::open(path).unwrap();
     let mmap = unsafe { MmapOptions::new().map(&file) }.unwrap();
 
-    let chunks = get_chunks(&mmap, DEFAULT_CHUNK_SIZE);
+    let cpus = std::thread::available_parallelism().unwrap().get();
+    let chunk_sz = (mmap.len() / cpus).clamp(MIN_CHUNK_SIZE, MAX_CHUNK_SIZE);
+    let chunks = get_chunks(&mmap, chunk_sz);
     let mmap_arc = Arc::new(mmap);
     let (tx, rx) = mpsc::channel();
 
     println!("Elapsed before pool: {:.2?}", instant.elapsed());
 
-    // let mut jobs: Vec<Box<dyn Fn() + Send>> = Vec::new();
+    let mut jobs: Vec<Box<dyn Fn() + Send>> = Vec::new();
     for chunk in chunks {
         let ttx = tx.clone();
         let thread_mmap_arc = mmap_arc.clone();
@@ -95,17 +98,16 @@ pub fn run(input_file_path: &str, output_file_path: &str) {
             let data = &thread_mmap_arc[start..=end];
 
             let mut offset = 0;
-            while data[offset..].len() > 0 {
+            while offset < data.len() {
                 let (country, temp) = parse_line(data, &mut offset);
                 map.record(country, temp);
             }
             ttx.send(map).unwrap();
         };
-        // jobs.push(Box::new(job));
-        job();
+        jobs.push(Box::new(job));
+        // job();
     }
-    // let cpus = std::thread::available_parallelism().unwrap().get();
-    // let _tp = Pool::start(cpus, jobs);
+    let _tp = Pool::start(cpus, jobs);
     drop(tx);
 
     let mut agg_map = CountryStatMap::new();

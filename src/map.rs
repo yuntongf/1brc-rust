@@ -59,7 +59,7 @@ impl CountryStatMap {
         }
     }
 
-    #[inline(never)]
+    // #[inline(never)]
     pub fn record(&mut self, country: &[u8], temp: Tenths) {
         let country_hash = hash_bytes(country);
         if let Some(stats) = self.map.get_mut(&country_hash) {
