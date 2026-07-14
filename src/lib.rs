@@ -6,6 +6,7 @@ use memmap2::{Mmap, MmapOptions};
 use std::fs::File;
 use std::io::{self, Write};
 use std::path::Path;
+use std::str;
 use std::sync::Arc;
 use std::sync::mpsc;
 use std::time::Instant;
@@ -35,37 +36,40 @@ fn get_chunks(mmap: &Mmap, chunk_sz: usize) -> Vec<(usize, usize)> {
     chunks
 }
 
-fn parse_line(map: &mut CountryStatMap, data: &[u8], offset: &mut usize) {
+#[inline(never)]
+fn parse_line<'a>(data: &'a [u8], offset: &mut usize) -> (&'a [u8], Tenths) {
+    let ptr = data.as_ptr();
+    let mut pos = *offset;
+
     // Parse country
-    let mut sep = *offset + 1;
-    while data[sep] != b';' {
-        sep += 1;
-    }
-    let country = &data[*offset..sep];
-    *offset = sep + 1;
+    let sep = memchr(b';', &data[pos..]).unwrap();
+    let country = &data[pos..pos + sep];
+    pos += sep + 1;
 
-    // Parse temperature
-    let mut temp = 0 as i64;
+    let negative = unsafe { *ptr.add(pos) } == b'-';
+    pos += negative as usize;
 
-    // Parse number
-    while data[*offset] != b'\n' {
-        temp = temp * 10 + (data[*offset] as i64 - b'0' as i64);
-        *offset += 1;
-    }
-    *offset += 1;
+    let tens = unsafe { *ptr.add(pos) } - b'0';
 
-    // adjust for the negative sign
-    let neg: bool = temp < -20_000 || temp < -2_000;
-    temp += (temp < -20_000) as i64 * 30_000;
-    temp += (temp < -2_000) as i64 * 3_000;
+    let temp = if unsafe { *ptr.add(pos + 1) } == b'.' {
+        // d.d\n
+        let tenths = tens as i64 * 10 + (unsafe { *ptr.add(pos + 2) } - b'0') as i64;
+        pos += 4;
+        tenths
+    } else {
+        // dd.d\n
+        let tenths = tens as i64 * 100
+            + (unsafe { *ptr.add(pos + 1) } - b'0') as i64 * 10
+            + (unsafe { *ptr.add(pos + 3) } - b'0') as i64;
+        pos += 5;
+        tenths
+    };
 
-    // adjust for the decimal point that we added
-    temp -= (b'.' as i64 - b'0' as i64) * 10;
-    let decimal = temp % 10;
-    temp /= 100;
-    temp = temp * 10 + decimal;
+    let temp = if negative { -temp } else { temp };
 
-    map.record(country, Tenths((neg as i64 * -10 + 5) / 5 * temp));
+    *offset = pos;
+
+    (country, Tenths(temp))
 }
 
 pub fn run(input_file_path: &str, output_file_path: &str) {
@@ -81,7 +85,7 @@ pub fn run(input_file_path: &str, output_file_path: &str) {
 
     println!("Elapsed before pool: {:.2?}", instant.elapsed());
 
-    let mut jobs: Vec<Box<dyn Fn() + Send>> = Vec::new();
+    // let mut jobs: Vec<Box<dyn Fn() + Send>> = Vec::new();
     for chunk in chunks {
         let ttx = tx.clone();
         let thread_mmap_arc = mmap_arc.clone();
@@ -92,14 +96,16 @@ pub fn run(input_file_path: &str, output_file_path: &str) {
 
             let mut offset = 0;
             while data[offset..].len() > 0 {
-                parse_line(&mut map, data, &mut offset);
+                let (country, temp) = parse_line(data, &mut offset);
+                map.record(country, temp);
             }
             ttx.send(map).unwrap();
         };
-        jobs.push(Box::new(job));
+        // jobs.push(Box::new(job));
+        job();
     }
-    let cpus = std::thread::available_parallelism().unwrap().get();
-    let _tp = Pool::start(cpus, jobs);
+    // let cpus = std::thread::available_parallelism().unwrap().get();
+    // let _tp = Pool::start(cpus, jobs);
     drop(tx);
 
     let mut agg_map = CountryStatMap::new();
@@ -109,7 +115,7 @@ pub fn run(input_file_path: &str, output_file_path: &str) {
     println!("Elapsed after map and reduce: {:.2?}", instant.elapsed());
 
     let mut entries: Vec<_> = agg_map.map.iter().collect();
-    entries.sort_by_key(|(k, _)| *k);
+    entries.sort_by(|(_, v1), (_, v2)| v1.name.cmp(&v2.name));
 
     println!("Elapsed after sort: {:.2?}", instant.elapsed());
 
@@ -122,12 +128,11 @@ pub fn run(input_file_path: &str, output_file_path: &str) {
     let mut writer = io::BufWriter::new(out_file);
 
     write!(writer, "{{").unwrap();
-    for (i, (country, stats)) in entries.iter().enumerate() {
+    for (i, (_, stats)) in entries.into_iter().enumerate() {
         if i > 0 {
             write!(writer, ", ").unwrap();
         }
-        let country_str = unsafe { str::from_utf8_unchecked(*country) };
-        write!(writer, "{}={}", country_str, stats).unwrap();
+        write!(writer, "{}", stats).unwrap();
     }
     write!(writer, "}}").unwrap();
 

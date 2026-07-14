@@ -1,22 +1,41 @@
 use rustc_hash::FxHashMap;
+use rustc_hash::FxHasher;
+use std::hash::Hasher;
 use std::ops::BitOrAssign;
+
+use std::str;
 use std::{cmp, fmt};
 
 use crate::tenths::Tenths;
 
-#[derive(Copy, Clone)]
+#[derive(Clone)]
 pub struct CountryStats {
     min: Tenths,
     max: Tenths,
     sum: Tenths,
     count: i64,
+    pub name: Box<[u8]>,
+}
+
+#[inline(always)]
+fn hash_bytes(bytes: &[u8]) -> u64 {
+    let mut hasher = FxHasher::default();
+    hasher.write(bytes);
+    hasher.finish()
 }
 
 impl fmt::Display for CountryStats {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         // round(a/b) = floor(a/b + 1/2) = floor( (2a + b) / (2b) )
         let avg = (2 * self.sum.0 + self.count).div_euclid(2 * self.count);
-        write!(f, "{}/{}/{}", self.min, Tenths(avg), self.max)
+        write!(
+            f,
+            "{}={}/{}/{}",
+            unsafe { str::from_utf8_unchecked(&*self.name) },
+            self.min,
+            Tenths(avg),
+            self.max
+        )
     }
 }
 
@@ -30,7 +49,7 @@ impl BitOrAssign for CountryStats {
 }
 
 pub struct CountryStatMap {
-    pub map: FxHashMap<Box<[u8]>, CountryStats>,
+    pub map: FxHashMap<u64, CountryStats>,
 }
 
 impl CountryStatMap {
@@ -40,8 +59,10 @@ impl CountryStatMap {
         }
     }
 
+    #[inline(never)]
     pub fn record(&mut self, country: &[u8], temp: Tenths) {
-        if let Some(stats) = self.map.get_mut(country) {
+        let country_hash = hash_bytes(country);
+        if let Some(stats) = self.map.get_mut(&country_hash) {
             stats.min = cmp::min(stats.min, temp);
             stats.max = cmp::max(stats.max, temp);
             stats.sum += temp;
@@ -52,8 +73,9 @@ impl CountryStatMap {
                 max: temp,
                 sum: temp,
                 count: 1,
+                name: country.into(),
             };
-            self.map.insert(country.into(), stats);
+            self.map.insert(country_hash, stats);
         }
     }
 }
