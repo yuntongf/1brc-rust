@@ -9,11 +9,11 @@ memchr = "2.8.1"
 memmap2 = "0.9.10"
 rustc-hash = "2.1.2"
 
+
 [profile.release]
-debug = true
-# lto = "fat"          # cross-crate inlining (FxHashMap, Tenths, memchr inline into the loop)
-codegen-units = 1    # better optimization, slower compile
-panic = "abort"      # no unwind tables in the hot path
+lto = "fat"
+codegen-units = 1
+panic = "abort"
 
 [build]
 rustflags = ["-C", "target-cpu=native"]   # AVX2/AVX-512 for the byte searches

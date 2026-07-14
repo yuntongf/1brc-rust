@@ -37,32 +37,35 @@ fn get_chunks(mmap: &Mmap, chunk_sz: usize) -> Vec<(usize, usize)> {
 
 fn parse_line(map: &mut CountryStatMap, data: &[u8], offset: &mut usize) {
     // Parse country
-    let sep = memchr(b';', &data[*offset + 1..]).unwrap();
-    let country = &data[*offset..*offset + 1 + sep];
-    *offset += 1 + sep + 1;
+    let mut sep = *offset + 1;
+    while data[sep] != b';' {
+        sep += 1;
+    }
+    let country = &data[*offset..sep];
+    *offset = sep + 1;
 
     // Parse temperature
     let mut temp = 0 as i64;
-    let mut sign = 1 as i64;
-    while data[*offset] != b'\n' {
-        if data[*offset] == b'.' {
-            *offset += 1;
-            continue;
-        }
 
-        if data[*offset] == b'-' {
-            sign = -1;
-        } else {
-            let digit = data[*offset] - b'0';
-            temp = temp * 10 + digit as i64;
-        }
+    // Parse number
+    while data[*offset] != b'\n' {
+        temp = temp * 10 + (data[*offset] as i64 - b'0' as i64);
         *offset += 1;
     }
     *offset += 1;
 
-    temp = if sign < 0 { -temp } else { temp };
+    // adjust for the negative sign
+    let neg: bool = temp < -20_000 || temp < -2_000;
+    temp += (temp < -20_000) as i64 * 30_000;
+    temp += (temp < -2_000) as i64 * 3_000;
 
-    map.record(country, Tenths(temp));
+    // adjust for the decimal point that we added
+    temp -= (b'.' as i64 - b'0' as i64) * 10;
+    let decimal = temp % 10;
+    temp /= 100;
+    temp = temp * 10 + decimal;
+
+    map.record(country, Tenths((neg as i64 * -10 + 5) / 5 * temp));
 }
 
 pub fn run(input_file_path: &str, output_file_path: &str) {
@@ -107,6 +110,8 @@ pub fn run(input_file_path: &str, output_file_path: &str) {
 
     let mut entries: Vec<_> = agg_map.map.iter().collect();
     entries.sort_by_key(|(k, _)| *k);
+
+    println!("Elapsed after sort: {:.2?}", instant.elapsed());
 
     let out_file = File::options()
         .write(true)
