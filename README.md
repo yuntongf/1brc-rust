@@ -17,5 +17,7 @@ Elapsed after sort: 1.20s
 Total Elapsed: 1.21s
 
 CPU: Intel Core i5-14400F (10 cores: 6P+4E, up to 4.7 GHz)
+
 RAM: 32 GB, DDR5
+
 OS: NixOS 26.05, kernel 6.18
